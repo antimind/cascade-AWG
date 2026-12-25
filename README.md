@@ -279,6 +279,73 @@ bash install-amneziawg.sh --force       # переустановить
 
 Userspace-режиму нужен доступный `/dev/net/tun` на VPS.
 
+### После обновления ядра / ребута
+
+Kernel-модуль AmneziaWG собирается через DKMS под конкретное ядро. Если VPS
+обновил ядро (например, через `unattended-upgrades`) и перезагрузился в новое
+ядро, для которого нет `linux-headers`, модуль может не собраться/не загрузиться.
+Внешне это выглядит так: после ребута клиенты перестают подключаться, а
+`awg-quick@awg0`/`awg-quick@awg1` находятся в статусе `failed`.
+
+Проверить причину на ноде:
+
+```bash
+uname -r
+dkms status
+modinfo amneziawg | grep -E '^(filename|version):' || true
+lsmod | grep amneziawg || true
+journalctl -b -u awg-quick@awg0 -u awg-quick@awg1 --no-pager -n 100
+```
+
+Признаки проблемы в логах:
+- `Error: Unknown device type.`
+- `Missing WireGuard (Amnezia VPN) kernel module. Falling back...`
+- `amneziawg-go: command not found`
+
+Быстрое исправление на entry/exit (Ubuntu/Debian):
+
+```bash
+apt-get update
+apt-get install -y "linux-headers-$(uname -r)"
+dkms autoinstall
+modprobe amneziawg
+
+# на entry:
+systemctl restart awg-quick@awg1
+systemctl restart awg-quick@awg0
+
+# на exit:
+systemctl restart awg-quick@awg0
+```
+
+Либо просто пересобрать установщиком:
+
+```bash
+sudo bash install-amneziawg.sh --force
+```
+
+Если headers для текущего ядра недоступны (или не хотите зависеть от обновлений
+ядра) — переключитесь на userspace-режим:
+
+```bash
+sudo bash install-amneziawg.sh --force --userspace
+```
+
+Проверка после исправления:
+
+```bash
+awg show awg1 latest-handshakes   # на entry: должен быть ненулевой handshake с exit
+awg show awg0                      # на entry/exit: handshake клиентов/entry
+systemctl is-active awg-quick@awg0 awg-quick@awg1
+```
+
+Чтобы не ловить это после каждого обновления ядра, ставьте мета-пакет с headers
+для вашего дистрибутива (`linux-headers-generic` / `linux-headers-virtual` в
+Ubuntu, `linux-headers-amd64` в Debian) и после обновления ядра проверяйте
+`dkms status` до перезагрузки. Альтернатива — изначально ставить AmneziaWG в
+userspace-режиме (`--userspace`): он не зависит от версии ядра, но требует
+`/dev/net/tun`.
+
 ## Что создаётся на серверах
 
 ### exit (`/etc/amnezia/amneziawg/awg0.conf`)
